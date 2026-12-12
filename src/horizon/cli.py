@@ -1,0 +1,211 @@
+"""Horizon command-line interface."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.syntax import Syntax
+
+from horizon.agent import AgentConfig, build_test_command, run_agent
+from horizon.hardware import (
+    HORIZON_MODEL_NAME,
+    create_ollama_model,
+    probe_hardware,
+    render_modelfile,
+)
+
+app = typer.Typer(
+    name="horizon",
+    help="Local coding agent with OpenAI cloud fallback.",
+    add_completion=False,
+    invoke_without_command=False,
+)
+console = Console()
+
+
+@app.command("setup")
+def setup(
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Print the Modelfile without calling Ollama.",
+    ),
+    base_model: str = typer.Option(
+        "qwen2.5-coder:latest",
+        "--base-model",
+        help="Ollama base model to customize.",
+    ),
+) -> None:
+    """Probe VRAM and create the GPU-tuned horizon-coder model."""
+    try:
+        profile = probe_hardware(base_model=base_model, model_name=HORIZON_MODEL_NAME)
+    except RuntimeError as exc:
+        console.print(f"[red]Setup failed:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+    console.print(
+        Panel.fit(
+            f"GPU: {profile.gpu_name}\n"
+            f"VRAM free: {profile.vram_free_mib:.0f} / {profile.vram_total_mib:.0f} MiB\n"
+            f"num_ctx: {profile.num_ctx}\n"
+            f"num_gpu: {profile.num_gpu}\n"
+            f"model: {profile.model_name} (from {profile.base_model})",
+            title="Hardware profile",
+        )
+    )
+    if profile.warning:
+        console.print(f"[yellow]{profile.warning}[/yellow]")
+
+    modelfile = render_modelfile(profile)
+    if dry_run:
+        console.print(Syntax(modelfile, "dockerfile", theme="monokai"))
+        console.print("[dim]Dry run — Ollama was not called.[/dim]")
+        return
+
+    try:
+        create_ollama_model(profile, dry_run=False)
+    except RuntimeError as exc:
+        console.print(f"[red]ollama create failed:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+    console.print(f"[green]Created Ollama model[/green] {profile.model_name}")
+    console.print(f"Profile saved to ~/.horizon/hardware.json")
+
+
+@app.command("run")
+def run(
+    task: str = typer.Argument(..., help="Coding task for the agent."),
+    project: Path = typer.Option(
+        Path("."),
+        "--project",
+        "-p",
+        help="Project directory to edit.",
+        exists=True,
+        file_okay=False,
+        dir_okay=True,
+        resolve_path=True,
+    ),
+    test: Optional[str] = typer.Option(
+        None,
+        "--test",
+        help='Override test command, e.g. "pytest -q".',
+    ),
+    max_local: int = typer.Option(
+        3,
+        "--max-local",
+        help="Local edit-and-test rounds before cloud escalation.",
+    ),
+    local_only: bool = typer.Option(
+        False,
+        "--local-only",
+        help="Never escalate to OpenAI.",
+    ),
+    cloud: bool = typer.Option(
+        False,
+        "--cloud",
+        help="Skip local model and use OpenAI only.",
+    ),
+    local_model: str = typer.Option(
+        HORIZON_MODEL_NAME,
+        "--local-model",
+        help="Ollama model name for the local phase.",
+    ),
+    mode: str = typer.Option(
+        "auto",
+        "--mode",
+        help="auto | agent (edit+tests) | ask (docs/read-only, no edits or tests).",
+    ),
+) -> None:
+    """Run the agent on a project."""
+    if local_only and cloud:
+        console.print("[red]Choose either --local-only or --cloud, not both.[/red]")
+        raise typer.Exit(2)
+    if mode not in {"auto", "agent", "ask"}:
+        console.print("[red]--mode must be auto, agent, or ask.[/red]")
+        raise typer.Exit(2)
+
+    def on_event(event: dict) -> None:
+        etype = event.get("type")
+        if etype == "start":
+            console.print(
+                f"[cyan]mode[/cyan] {event.get('mode')}  "
+                f"[dim]project={event.get('project')}[/dim]"
+            )
+        elif etype == "provider":
+            console.print(f"[cyan]provider[/cyan] {event.get('provider')}")
+        elif etype == "escalation":
+            console.print(
+                f"[magenta]escalating to {event.get('provider')}[/magenta] "
+                f"({event.get('reason')})"
+            )
+        elif etype == "tool_call":
+            console.print(f"  [blue]→ {event.get('name')}[/blue]")
+        elif etype == "tool_result":
+            ok = event.get("ok")
+            mark = "ok" if ok else "err"
+            color = "green" if ok else "red"
+            preview = (event.get("content") or "").splitlines()[:3]
+            console.print(f"  [{color}]← {event.get('name')} [{mark}][/{color}]")
+            for line in preview:
+                console.print(f"    [dim]{line[:120]}[/dim]")
+        elif etype == "assistant":
+            text = (event.get("content") or "").strip()
+            if text:
+                console.print(Panel(text[:800], title=f"{event.get('provider')} assistant"))
+        elif etype == "error":
+            console.print(f"[red]error:[/red] {event.get('message')}")
+
+    config = AgentConfig(
+        project=project,
+        task=task,
+        test_command=build_test_command(test),
+        max_local_rounds=max_local,
+        local_only=local_only,
+        cloud_only=cloud,
+        local_model=local_model,
+        mode=mode,
+    )
+
+    try:
+        result = run_agent(config, on_event=on_event)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]Agent failed:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+    console.print()
+    if result.success:
+        console.print(f"[green]Success[/green] via {result.provider}: {result.summary}")
+    else:
+        console.print(f"[red]Failed[/red] via {result.provider}: {result.summary}")
+        if result.escalation_reason.value != "none":
+            console.print(f"Escalation reason: {result.escalation_reason.value}")
+
+    if result.last_test_output:
+        console.print(Panel(result.last_test_output[:2000], title="Last test output"))
+
+    console.print(Panel(result.diff[:4000] or "(no diff)", title="Diff"))
+    raise typer.Exit(0 if result.success else 1)
+
+
+@app.command("serve")
+def serve(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+    open_window: bool = typer.Option(
+        True,
+        "--window/--no-window",
+        help="Open a WebView window when possible.",
+    ),
+) -> None:
+    """Start the local GUI control panel."""
+    from horizon.gui.server import run_server
+
+    run_server(host=host, port=port, open_window=open_window)
+
+
+if __name__ == "__main__":
+    app()

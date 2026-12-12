@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Horizon</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --border: #2d3a4d;
+      --text: #e7ecf3;
+      --muted: #8b9bb4;
+      --accent: #5b9fd4;
+      --local: #3ecf8e;
+      --cloud: #c792ea;
+      --err: #f07178;
+      --ok: #c3e88d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .badge {
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .badge.local { color: var(--local); border-color: var(--local); }
+    .badge.cloud { color: var(--cloud); border-color: var(--cloud); }
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: auto 1fr;
+      gap: 12px;
+      padding: 12px;
+      min-height: 0;
+    }
+    .controls {
+      grid-column: 1 / -1;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: grid;
+      gap: 10px;
+    }
+    label {
+      display: grid;
+      gap: 4px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    input[type="text"], textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      padding: 8px 10px;
+      font: inherit;
+    }
+    textarea { min-height: 72px; resize: vertical; }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+    .row label { flex: 1; min-width: 180px; }
+    button {
+      background: var(--accent);
+      color: #0b1020;
+      border: none;
+      border-radius: 6px;
+      padding: 10px 18px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-header h2 {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .scroll {
+      flex: 1;
+      overflow: auto;
+      padding: 12px 14px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 0.8rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+      cursor: text;
+    }
+    .log-line { margin-bottom: 6px; }
+    .log-line.tool { color: var(--accent); }
+    .log-line.result.ok { color: var(--ok); }
+    .log-line.result.err { color: var(--err); }
+    .log-line.escalation { color: var(--cloud); }
+    .log-line.error { color: var(--err); }
+    .log-line.assistant {
+      color: var(--muted);
+      border-left: 2px solid var(--border);
+      padding-left: 8px;
+      white-space: pre-wrap;
+    }
+    .log-line .code-chip {
+      display: inline-block;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0 4px;
+      color: var(--accent);
+      font-size: 0.75rem;
+    }
+    .checks label {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 6px;
+      color: var(--text);
+      font-size: 0.85rem;
+    }
+    .toast {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--ok);
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Horizon</h1>
+    <span id="badge" class="badge">idle</span>
+  </header>
+  <div class="layout">
+    <section class="controls">
+      <label>Project path
+        <input id="project" type="text" value="." placeholder="Absolute path to an empty or existing project folder" />
+      </label>
+      <label>Task
+        <textarea id="task" placeholder="Describe the coding task…"></textarea>
+      </label>
+      <div class="row">
+        <label>Test command override
+          <input id="test" type="text" placeholder="e.g. go test ./...  (leave blank to auto-detect)" />
+        </label>
+        <label>Max local rounds
+          <input id="maxLocal" type="text" value="3" />
+        </label>
+        <label>Mode
+          <select id="mode" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:8px 10px;font:inherit;">
+            <option value="auto" selected>auto (detect ask vs agent)</option>
+            <option value="agent">agent (edit + tests)</option>
+            <option value="ask">ask (docs / no edits)</option>
+          </select>
+        </label>
+        <div class="checks row">
+          <label><input id="localOnly" type="checkbox" /> Local only</label>
+          <label><input id="cloud" type="checkbox" /> Cloud only</label>
+        </div>
+        <button id="runBtn">Run</button>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Tool log</h2>
+        <button type="button" class="secondary" id="copyLogBtn">Copy log</button>
+      </div>
+      <div id="log" class="scroll" tabindex="0"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Diff</h2>
+        <button type="button" class="secondary" id="copyDiffBtn">Copy diff</button>
+      </div>
+      <div id="diff" class="scroll" tabindex="0">(no diff yet)</div>
+    </section>
+  </div>
+  <div id="toast" class="toast">Copied</div>
+  <script>
+    const badge = document.getElementById("badge");
+    const logEl = document.getElementById("log");
+    const diffEl = document.getElementById("diff");
+    const runBtn = document.getElementById("runBtn");
+    const toast = document.getElementById("toast");
+    const logLines = [];
+
+    function setBadge(text, cls) {
+      badge.textContent = text;
+      badge.className = "badge" + (cls ? " " + cls : "");
+    }
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add("show");
+      setTimeout(() => toast.classList.remove("show"), 1200);
+    }
+
+    async function copyText(text) {
+      if (!text) {
+        showToast("Nothing to copy");
+        return;
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.left = "-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        showToast("Copied");
+      } catch (err) {
+        showToast("Copy failed — select text manually");
+      }
+    }
+
+    function appendLog(text, cls) {
+      logLines.push(text);
+      const div = document.createElement("div");
+      div.className = "log-line" + (cls ? " " + cls : "");
+      div.textContent = text;
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function firstLine(text) {
+      return String(text || "").split(/\r?\n/)[0] || "";
+    }
+
+    function formatAssistantForDisplay(text) {
+      // Show readable prose; collapse markdown tool dumps the model sometimes pastes.
+      let t = String(text || "");
+      t = t.replace(/```(?:json|JSON)?[\s\S]*?```/g, "[tool call]");
+      t = t.replace(/^\s*###?\s+/gm, "");
+      t = t.replace(/\n{3,}/g, "\n\n").trim();
+      if (t.length > 800) t = t.slice(0, 800) + "…";
+      return t;
+    }
+
+    function appendAssistant(text) {
+      const display = formatAssistantForDisplay(text);
+      if (!display) return;
+      logLines.push(display);
+      const div = document.createElement("div");
+      div.className = "log-line assistant";
+      // Render [tool call] markers as chips; keep the rest as text.
+      const parts = display.split(/(\[tool call\])/g);
+      parts.forEach((part) => {
+        if (part === "[tool call]") {
+          const chip = document.createElement("span");
+          chip.className = "code-chip";
+          chip.textContent = "tool call";
+          div.appendChild(chip);
+        } else if (part) {
+          div.appendChild(document.createTextNode(part));
+        }
+      });
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    document.getElementById("copyLogBtn").addEventListener("click", () => {
+      copyText(logLines.join("\n"));
+    });
+    document.getElementById("copyDiffBtn").addEventListener("click", () => {
+      copyText(diffEl.textContent || "");
+    });
+
+    runBtn.addEventListener("click", () => {
+      const task = document.getElementById("task").value.trim();
+      if (!task) {
+        appendLog("Enter a task first.", "error");
+        return;
+      }
+      const localOnly = document.getElementById("localOnly").checked;
+      const cloud = document.getElementById("cloud").checked;
+      if (localOnly && cloud) {
+        appendLog("Choose either Local only or Cloud only.", "error");
+        return;
+      }
+
+      logLines.length = 0;
+      logEl.innerHTML = "";
+      diffEl.textContent = "(running…)";
+      runBtn.disabled = true;
+      setBadge("connecting…");
+
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/run`);
+
+      ws.onopen = () => {
+        setBadge("local", "local");
+        ws.send(JSON.stringify({
+          task,
+          project: document.getElementById("project").value.trim() || ".",
+          test: document.getElementById("test").value.trim() || null,
+          max_local: parseInt(document.getElementById("maxLocal").value, 10) || 3,
+          local_only: localOnly,
+          cloud,
+          mode: document.getElementById("mode").value || "auto",
+        }));
+      };
+
+      ws.onmessage = (ev) => {
+        const event = JSON.parse(ev.data);
+        const type = event.type;
+        if (type === "start") {
+          appendLog(
+            `start mode=${event.mode} project=${event.project} test_command=${JSON.stringify(event.test_command)}`
+          );
+        } else if (type === "provider") {
+          const name = event.provider || "unknown";
+          setBadge(name, name === "cloud" ? "cloud" : "local");
+          appendLog(`provider: ${name}`);
+        } else if (type === "escalation") {
+          setBadge("cloud", "cloud");
+          appendLog(`escalating → ${event.provider} (${event.reason})`, "escalation");
+        } else if (type === "tool_call") {
+          appendLog(
+            `→ ${event.name} ${JSON.stringify(event.arguments || {})}`,
+            "tool"
+          );
+        } else if (type === "tool_result") {
+          const body = event.content || "";
+          appendLog(
+            `← ${event.name} [${event.ok ? "ok" : "err"}] ${firstLine(body)}`,
+            event.ok ? "result ok" : "result err"
+          );
+          if (body.includes("\n")) {
+            appendLog(body);
+          }
+        } else if (type === "assistant") {
+          appendAssistant(event.content || "");
+        } else if (type === "error") {
+          appendLog(`error: ${event.message}`, "error");
+        } else if (type === "done") {
+          setBadge(
+            event.success ? `done:${event.provider}` : `failed:${event.provider}`,
+            event.provider === "cloud" ? "cloud" : "local"
+          );
+          appendLog(event.success ? `SUCCESS: ${event.summary}` : `FAILED: ${event.summary}`);
+          if (event.mode === "ask" && event.summary) {
+            appendLog("--- answer ---\n" + event.summary);
+          }
+          if (event.last_test_output) {
+            appendLog("--- last test output ---\n" + event.last_test_output);
+          }
+          diffEl.textContent = event.diff || "(no diff)";
+          runBtn.disabled = false;
+        }
+      };
+
+      ws.onerror = () => {
+        appendLog("WebSocket error", "error");
+        runBtn.disabled = false;
+        setBadge("error");
+      };
+
+      ws.onclose = () => {
+        if (runBtn.disabled) {
+          runBtn.disabled = false;
+        }
+      };
+    });
+  </script>
+</body>
+</html>
