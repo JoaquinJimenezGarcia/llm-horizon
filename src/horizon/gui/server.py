@@ -139,7 +139,7 @@ def run_server(
             webview.start()
             return
         except Exception as exc:  # noqa: BLE001
-            print(f"WebView unavailable ({exc}). Open {url} in your browser.")
+            print(f"Native WebView unavailable ({exc}). Open {url} in your browser.")
             # Fall through to blocking serve so the URL keeps working.
             try:
                 while server_thread.is_alive():

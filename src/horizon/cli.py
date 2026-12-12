@@ -14,8 +14,10 @@ from horizon.agent import AgentConfig, build_test_command, run_agent
 from horizon.hardware import (
     HORIZON_MODEL_NAME,
     create_ollama_model,
+    ollama_host,
     probe_hardware,
     render_modelfile,
+    resolve_base_model,
 )
 
 app = typer.Typer(
@@ -40,17 +42,37 @@ def setup(
         help="Ollama base model to customize.",
     ),
 ) -> None:
-    """Probe VRAM and create the GPU-tuned horizon-coder model."""
+    """Probe local accelerator memory and create the tuned horizon-coder model."""
+    host = ollama_host()
+    resolved_base = base_model
     try:
-        profile = probe_hardware(base_model=base_model, model_name=HORIZON_MODEL_NAME)
+        resolved_base = resolve_base_model(base_model, host=host)
+    except RuntimeError as exc:
+        if not dry_run:
+            console.print(f"[red]Setup failed:[/red] {exc}")
+            raise typer.Exit(1) from exc
+        console.print(f"[yellow]Ollama unreachable ({exc}); dry-run keeps {base_model!r}[/yellow]")
+    if resolved_base != base_model:
+        console.print(
+            f"[yellow]Base model {base_model!r} not installed; "
+            f"using {resolved_base!r} from {host}[/yellow]"
+        )
+
+    try:
+        profile = probe_hardware(
+            base_model=resolved_base,
+            model_name=HORIZON_MODEL_NAME,
+        )
     except RuntimeError as exc:
         console.print(f"[red]Setup failed:[/red] {exc}")
         raise typer.Exit(1) from exc
 
+    mem = profile.memory_label
     console.print(
         Panel.fit(
-            f"GPU: {profile.gpu_name}\n"
-            f"VRAM free: {profile.vram_free_mib:.0f} / {profile.vram_total_mib:.0f} MiB\n"
+            f"Ollama: {host}\n"
+            f"Accelerator: {profile.accelerator} ({profile.gpu_name})\n"
+            f"{mem} free: {profile.vram_free_mib:.0f} / {profile.vram_total_mib:.0f} MiB\n"
             f"num_ctx: {profile.num_ctx}\n"
             f"num_gpu: {profile.num_gpu}\n"
             f"model: {profile.model_name} (from {profile.base_model})",
@@ -198,7 +220,7 @@ def serve(
     open_window: bool = typer.Option(
         True,
         "--window/--no-window",
-        help="Open a WebView window when possible.",
+        help="Open a native WebView window when possible (WebKit on macOS).",
     ),
 ) -> None:
     """Start the local GUI control panel."""

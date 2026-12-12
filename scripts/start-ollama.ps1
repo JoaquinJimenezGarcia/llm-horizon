@@ -1,4 +1,5 @@
-# Start Ollama with GPU-friendly settings for Horizon on an 8 GB card.
+# Start Ollama with memory-friendly settings for Horizon (NVIDIA Windows/Linux).
+# On macOS / Apple Silicon, use scripts/start-ollama.sh instead.
 # Safe to re-run: if ollama serve is already listening, this only sets the process env for a new serve.
 
 $ErrorActionPreference = "Stop"
