@@ -13,3 +13,10 @@ venv/
 .horizon/
 *.log
 .DS_Store
+
+# macOS app packaging outputs (keep AppIcon.icns + StatusItem.png in git)
+packaging/macos/icons/horizon-*.png
+packaging/macos/icons/AppIcon.png
+*.app/
+.horizon-debug/
+

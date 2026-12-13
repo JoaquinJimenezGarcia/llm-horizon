@@ -213,6 +213,50 @@ def run(
     raise typer.Exit(0 if result.success else 1)
 
 
+@app.command("ask")
+def ask(
+    question: str = typer.Argument(..., help="General question (no project required)."),
+    local_only: bool = typer.Option(
+        False,
+        "--local-only",
+        help="Never escalate to OpenAI.",
+    ),
+    cloud: bool = typer.Option(
+        False,
+        "--cloud",
+        help="Skip local model and use OpenAI only.",
+    ),
+    local_model: str = typer.Option(
+        HORIZON_MODEL_NAME,
+        "--local-model",
+        help="Ollama model name for the local phase.",
+    ),
+) -> None:
+    """Quick ask: reply-only Q&A with no project and no file edits."""
+    if local_only and cloud:
+        console.print("[red]Choose either --local-only or --cloud, not both.[/red]")
+        raise typer.Exit(2)
+
+    from horizon.quick_ask import quick_ask
+
+    result = quick_ask(
+        question,
+        local_model=local_model,
+        local_only=local_only,
+        cloud_only=cloud,
+    )
+    if result.success:
+        title = f"Quick ask ({result.provider}"
+        if result.escalated:
+            title += ", escalated"
+        title += ")"
+        console.print(Panel(result.answer, title=title))
+        raise typer.Exit(0)
+
+    console.print(f"[red]Quick ask failed[/red] ({result.provider}): {result.answer}")
+    raise typer.Exit(1)
+
+
 @app.command("serve")
 def serve(
     host: str = typer.Option("127.0.0.1", "--host"),
@@ -227,6 +271,23 @@ def serve(
     from horizon.gui.server import run_server
 
     run_server(host=host, port=port, open_window=open_window)
+
+
+@app.command("app")
+def desktop_app(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+) -> None:
+    """Launch the macOS Dock + menu-bar app (GUI + quick ask)."""
+    import sys
+
+    if sys.platform != "darwin":
+        console.print("[red]horizon app is only supported on macOS.[/red]")
+        raise typer.Exit(2)
+
+    from horizon.macos.app import run_macos_app
+
+    run_macos_app(host=host, port=port)
 
 
 if __name__ == "__main__":
