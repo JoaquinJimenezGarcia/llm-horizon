@@ -28,12 +28,13 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/horizon"]
+# Keep menu-bar PNGs in the wheel even if gitignored / untracked.
+artifacts = [
+    "src/horizon/macos/resources/*.png",
+]
 
 [tool.hatch.build.targets.wheel.sources]
 "src/horizon" = "horizon"
-
-[tool.hatch.build.targets.wheel.force-include]
-"src/horizon/gui/static" = "horizon/gui/static"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

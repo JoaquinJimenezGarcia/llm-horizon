@@ -103,6 +103,17 @@ uv run horizon run "Create a Go API that returns Hello name" --project /path/to/
 uv run horizon run "return the documentation about how to run it" --project /path/to/app --mode ask
 ```
 
+### Quick ask (no project)
+
+Reply-only Q&A against the local `horizon-coder` model. No project root, no file edits, no tools:
+
+```bash
+uv run horizon ask "What is a context window?"
+uv run horizon ask "Explain binary search" --local-only
+```
+
+If the local model is unreachable and `OPENAI_API_KEY` is set, quick ask falls back to OpenAI (same idea as the coding agent). Use `--local-only` to disable that.
+
 ### GUI control panel
 
 ```bash
@@ -110,6 +121,55 @@ uv run horizon serve
 ```
 
 Opens a small local window (chat, tool log, diff) on `127.0.0.1`. Uses the native WebView (WebKit on macOS). If a window cannot be created, the URL is printed so you can open it in a browser.
+
+### macOS app (Dock + menu bar)
+
+On Apple Silicon / Intel Macs you can run Horizon as a normal `.app` with a Dock icon and a menu-bar Quick Ask panel — no day-to-day `uv run` after install.
+
+**Dev launch (from this repo):**
+
+```bash
+uv sync --extra dev
+uv run horizon app
+```
+
+- Dock / main window: the existing Horizon GUI control panel (WKWebView → local server).
+- Menu bar label: **Ask** (plus a sun-horizon glyph) in the Mac menu bar (top right, near Wi‑Fi / Control Center). Click it to open a compact Quick Ask panel (same reply-only path as `horizon ask`). Show Horizon / Quit are available from that panel.
+
+**macOS 26 (Tahoe) important:** menu-bar extras are hosted by Control Center and gated by **System Settings → Menu Bar → Allow in the Menu Bar**. Always launch the real **`Horizon.app`** (Finder / `open`), not bare `uv run horizon app` — the `.app` uses a Mach-O launcher so Control Center sees bundle id `ai.local.horizon.desktop`. If the Dock window opens but **Ask** is missing: enable Horizon in that allow-list, or use **Reset Control Center…**, then reopen. Logs: `~/Library/Logs/Horizon/macos.log`.
+
+**Build `Horizon.app`:**
+
+```bash
+chmod +x ./scripts/build-macos-app.sh
+./scripts/build-macos-app.sh
+```
+
+This generates icons, bundles CPython + deps into `dist/Horizon.app`, and compiles `Contents/MacOS/Horizon` (keeps `.app` identity for the menu bar).
+
+**Install / see “Ask” next to Wi‑Fi:**
+
+```bash
+# Quit every old Horizon instance first (⌘Q).
+./scripts/build-macos-app.sh
+rm -rf /Applications/Horizon.app
+cp -R dist/Horizon.app /Applications/
+xattr -dr com.apple.quarantine /Applications/Horizon.app
+open /Applications/Horizon.app
+```
+
+You should see a sun-horizon glyph + **Ask** near Wi‑Fi / Control Center. Click it for Quick Ask.
+
+First launch may be blocked by Gatekeeper (the build is **ad-hoc unsigned**, not notarized). Clear quarantine or open once via Finder:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Horizon.app
+# or: right-click Horizon.app → Open
+```
+
+Signing and Apple notarization are out of scope for this script — add your own Developer ID if you distribute beyond your machine.
+
+Icons are produced by `scripts/generate-macos-icon.py` (slate disc + sand horizon + amber arc; bold template menu-bar glyph). At runtime the menu-bar item prefers the system `sun.horizon` SF Symbol, then falls back to `StatusItem.png` / a drawn template. Rebuilds refresh `packaging/macos/icons/` and `src/horizon/macos/resources/StatusItem.png`.
 
 ## How it works
 

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from horizon.agent import AgentConfig, build_test_command, run_agent
 from horizon.hardware import HORIZON_MODEL_NAME
+from horizon.quick_ask import quick_ask
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -30,6 +31,13 @@ class RunRequest(BaseModel):
     mode: str = "auto"
 
 
+class QuickAskRequest(BaseModel):
+    question: str
+    local_only: bool = False
+    cloud: bool = False
+    local_model: str = HORIZON_MODEL_NAME
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Horizon", version="0.1.0")
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -41,6 +49,32 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.post("/api/quick-ask")
+    async def api_quick_ask(req: QuickAskRequest) -> dict[str, Any]:
+        if req.local_only and req.cloud:
+            return {
+                "success": False,
+                "answer": "Choose either local_only or cloud, not both.",
+                "provider": "none",
+                "escalated": False,
+            }
+
+        def worker() -> dict[str, Any]:
+            result = quick_ask(
+                req.question,
+                local_model=req.local_model,
+                local_only=req.local_only,
+                cloud_only=req.cloud,
+            )
+            return {
+                "success": result.success,
+                "answer": result.answer,
+                "provider": result.provider,
+                "escalated": result.escalated,
+            }
+
+        return await asyncio.to_thread(worker)
 
     @app.websocket("/ws/run")
     async def ws_run(websocket: WebSocket) -> None:
