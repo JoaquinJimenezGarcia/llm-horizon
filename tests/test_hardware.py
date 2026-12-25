@@ -148,6 +148,16 @@ def test_resolve_base_model_falls_back_to_14b():
     )
 
 
+def test_resolve_base_model_uses_requested_installed_model():
+    assert (
+        resolve_base_model(
+            "huihui_ai/qwen3-abliterated:14b",
+            available=["huihui_ai/qwen3-abliterated:14b", "qwen3:8b"],
+        )
+        == "huihui_ai/qwen3-abliterated:14b"
+    )
+
+
 def test_create_payload_uses_http_api_fields():
     profile = probe_hardware(
         free_mib=8.0 * 1024,

@@ -7,6 +7,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
+from horizon.hardware import ollama_openai_base_url, resolve_local_model
 from horizon.modes import (
     AGENT_SYSTEM_PROMPT,
     ASK_SYSTEM_PROMPT,
@@ -425,7 +426,10 @@ def run_agent(
             reason=EscalationReason.FORCED_CLOUD,
         )
 
-    provider = local_provider or make_ollama_provider(config.local_model)
+    provider = local_provider or make_ollama_provider(
+        resolve_local_model(config.local_model),
+        base_url=ollama_openai_base_url(),
+    )
     active_provider = provider.name
     _emit(
         events,

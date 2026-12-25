@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from horizon.hardware import HORIZON_MODEL_NAME, ollama_host
+from horizon.hardware import HORIZON_MODEL_NAME, ollama_openai_base_url, resolve_local_model
 from horizon.providers import (
     Provider,
     ProviderError,
@@ -33,10 +33,7 @@ class QuickAskResult:
 
 
 def _ollama_base_url() -> str:
-    host = ollama_host().rstrip("/")
-    if host.endswith("/v1"):
-        return host
-    return f"{host}/v1"
+    return ollama_openai_base_url()
 
 
 def _chat_once(provider: Provider, question: str) -> str:
@@ -100,7 +97,7 @@ def quick_ask(
             )
 
     local = local_provider or make_ollama_provider(
-        local_model,
+        resolve_local_model(local_model),
         base_url=_ollama_base_url(),
     )
     try:

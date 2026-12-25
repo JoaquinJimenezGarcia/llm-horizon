@@ -15,9 +15,12 @@ from horizon.hardware import (
     HORIZON_MODEL_NAME,
     create_ollama_model,
     ollama_host,
+    ollama_models_status,
     probe_hardware,
     render_modelfile,
     resolve_base_model,
+    resolve_local_model,
+    save_local_model,
 )
 
 app = typer.Typer(
@@ -96,6 +99,61 @@ def setup(
 
     console.print(f"[green]Created Ollama model[/green] {profile.model_name}")
     console.print(f"Profile saved to ~/.horizon/hardware.json")
+    console.print(f"Default local model set to {profile.model_name}")
+
+
+def _resolve_cli_model(local_model: Optional[str]) -> str:
+    chosen = resolve_local_model(local_model)
+    if local_model and local_model.strip():
+        save_local_model(chosen)
+    return chosen
+
+
+@app.command("models")
+def models(
+    use: Optional[str] = typer.Option(
+        None,
+        "--use",
+        help="Save this Ollama model as the default for run/ask/GUI.",
+    ),
+) -> None:
+    """List models on the local Ollama instance and optionally pick one."""
+    status = ollama_models_status()
+    host = status["host"]
+    if not status["ok"]:
+        console.print(f"[red]Ollama is not reachable at {host}[/red]")
+        console.print(status.get("error") or "")
+        raise typer.Exit(1)
+
+    names: list[str] = list(status["models"])
+    if not names:
+        console.print(f"[yellow]No models installed on {host}.[/yellow]")
+        console.print("Pull one with: ollama pull qwen2.5-coder")
+        raise typer.Exit(1)
+
+    if use:
+        wanted = use.strip()
+        matched = next((name for name in names if name == wanted), None)
+        if matched is None:
+            matched = next(
+                (name for name in names if name.startswith(f"{wanted}:") or wanted.startswith(f"{name}:")),
+                None,
+            )
+        if matched is None:
+            console.print(f"[red]Model {wanted!r} is not installed on {host}.[/red]")
+            console.print("Available: " + ", ".join(names))
+            raise typer.Exit(1)
+        save_local_model(matched)
+        console.print(f"[green]Default local model:[/green] {matched}")
+        return
+
+    selected = status["selected"]
+    console.print(f"Ollama: {host}")
+    console.print(f"Selected: [cyan]{selected}[/cyan]")
+    for name in names:
+        mark = "*" if name == selected else " "
+        console.print(f" {mark} {name}")
+    console.print("Choose with: horizon models --use <name>")
 
 
 @app.command("run")
@@ -131,10 +189,10 @@ def run(
         "--cloud",
         help="Skip local model and use OpenAI only.",
     ),
-    local_model: str = typer.Option(
-        HORIZON_MODEL_NAME,
+    local_model: Optional[str] = typer.Option(
+        None,
         "--local-model",
-        help="Ollama model name for the local phase.",
+        help="Ollama model name for the local phase (default: saved choice or first available).",
     ),
     mode: str = typer.Option(
         "auto",
@@ -188,7 +246,7 @@ def run(
         max_local_rounds=max_local,
         local_only=local_only,
         cloud_only=cloud,
-        local_model=local_model,
+        local_model=_resolve_cli_model(local_model),
         mode=mode,
     )
 
@@ -226,10 +284,10 @@ def ask(
         "--cloud",
         help="Skip local model and use OpenAI only.",
     ),
-    local_model: str = typer.Option(
-        HORIZON_MODEL_NAME,
+    local_model: Optional[str] = typer.Option(
+        None,
         "--local-model",
-        help="Ollama model name for the local phase.",
+        help="Ollama model name for the local phase (default: saved choice or first available).",
     ),
 ) -> None:
     """Quick ask: reply-only Q&A with no project and no file edits."""
@@ -241,7 +299,7 @@ def ask(
 
     result = quick_ask(
         question,
-        local_model=local_model,
+        local_model=_resolve_cli_model(local_model),
         local_only=local_only,
         cloud_only=cloud,
     )

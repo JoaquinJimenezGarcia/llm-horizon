@@ -76,7 +76,7 @@
       font-size: 0.8rem;
       color: var(--muted);
     }
-    input[type="text"], textarea {
+    input[type="text"], textarea, select {
       width: 100%;
       background: var(--bg);
       border: 1px solid var(--border);
@@ -216,16 +216,22 @@
           <input id="maxLocal" type="text" value="3" />
         </label>
         <label>Mode
-          <select id="mode" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:8px 10px;font:inherit;">
+          <select id="mode">
             <option value="auto" selected>auto (detect ask vs agent)</option>
             <option value="agent">agent (edit + tests)</option>
             <option value="ask">ask (docs / no edits)</option>
+          </select>
+        </label>
+        <label>Local Ollama model
+          <select id="localModel">
+            <option value="">Loading models…</option>
           </select>
         </label>
         <div class="checks row">
           <label><input id="localOnly" type="checkbox" /> Local only</label>
           <label><input id="cloud" type="checkbox" /> Cloud only</label>
         </div>
+        <button type="button" class="secondary" id="refreshModelsBtn">Refresh models</button>
         <button id="runBtn">Run</button>
       </div>
     </section>
@@ -340,6 +346,57 @@
       copyText(diffEl.textContent || "");
     });
 
+    const localModelEl = document.getElementById("localModel");
+
+    function fillModelSelect(models, selected, error) {
+      localModelEl.innerHTML = "";
+      if (!models.length) {
+        const opt = document.createElement("option");
+        opt.value = selected || "";
+        opt.textContent = error || "No Ollama models found";
+        localModelEl.appendChild(opt);
+        return;
+      }
+      models.forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        if (name === selected) opt.selected = true;
+        localModelEl.appendChild(opt);
+      });
+    }
+
+    async function loadModels() {
+      try {
+        const resp = await fetch("/api/models");
+        const data = await resp.json();
+        fillModelSelect(data.models || [], data.selected || "", data.error || "");
+      } catch (err) {
+        fillModelSelect([], "", "Ollama models unavailable");
+      }
+    }
+
+    async function persistModel(name) {
+      if (!name) return;
+      try {
+        await fetch("/api/models/select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: name }),
+        });
+      } catch (err) {
+        // Keep the in-page choice even if persistence fails.
+      }
+    }
+
+    localModelEl.addEventListener("change", () => {
+      persistModel(localModelEl.value);
+    });
+    document.getElementById("refreshModelsBtn").addEventListener("click", () => {
+      loadModels();
+    });
+    loadModels();
+
     runBtn.addEventListener("click", () => {
       const task = document.getElementById("task").value.trim();
       if (!task) {
@@ -372,6 +429,7 @@
           local_only: localOnly,
           cloud,
           mode: document.getElementById("mode").value || "auto",
+          local_model: localModelEl.value || null,
         }));
       };
 

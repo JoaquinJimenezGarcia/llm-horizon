@@ -27,6 +27,7 @@ PREFERRED_BASE_MODELS = (
 HORIZON_MODEL_NAME = "horizon-coder"
 CONFIG_DIR = Path.home() / ".horizon"
 HARDWARE_JSON = CONFIG_DIR / "hardware.json"
+SETTINGS_JSON = CONFIG_DIR / "settings.json"
 DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
 
 # Free-memory → context window. Same buckets for discrete VRAM and unified RAM;
@@ -282,6 +283,163 @@ def ollama_host() -> str:
     return raw or DEFAULT_OLLAMA_HOST
 
 
+def ollama_openai_base_url(host: str | None = None) -> str:
+    """OpenAI-compatible /v1 URL for the local Ollama server."""
+    base = (host or ollama_host()).rstrip("/")
+    if base.endswith("/v1"):
+        return base
+    return f"{base}/v1"
+
+
+def pull_model_hint(model: str = DEFAULT_BASE_MODEL) -> str:
+    """Command hint for installing a missing Ollama model."""
+    if shutil.which("ollama"):
+        return f"ollama pull {model}"
+    return f"docker exec ollama ollama pull {model}"
+
+
+def load_settings(path: Path | None = None) -> dict:
+    path = path or SETTINGS_JSON
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_settings(data: dict, path: Path | None = None) -> Path:
+    path = path or SETTINGS_JSON
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return path
+
+
+def saved_local_model(path: Path | None = None) -> str | None:
+    name = str(load_settings(path).get("local_model") or "").strip()
+    return name or None
+
+
+def save_local_model(name: str, path: Path | None = None) -> str:
+    model = (name or "").strip()
+    if not model:
+        raise ValueError("local model name is empty")
+    data = load_settings(path)
+    data["local_model"] = model
+    save_settings(data, path)
+    return model
+
+
+def sort_ollama_models(names: list[str]) -> list[str]:
+    """Put horizon-coder first, then coder models, then the rest."""
+
+    def key(name: str) -> tuple[int, str]:
+        lowered = name.lower()
+        if name == HORIZON_MODEL_NAME or name.startswith(f"{HORIZON_MODEL_NAME}:"):
+            return (0, lowered)
+        if "coder" in lowered:
+            return (1, lowered)
+        return (2, lowered)
+
+    unique: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        cleaned = (name or "").strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            unique.append(cleaned)
+    return sorted(unique, key=key)
+
+
+def match_installed_model(requested: str, available: list[str]) -> str | None:
+    """Return the installed tag for a requested model name, if present."""
+    wanted = (requested or "").strip()
+    if not wanted:
+        return None
+    name_set = set(available)
+    if wanted in name_set:
+        return wanted
+    for name in available:
+        if name == wanted or name.startswith(f"{wanted}:"):
+            return name
+        if wanted.startswith(f"{name}:"):
+            return name
+    return None
+
+
+def resolve_local_model(
+    requested: str | None = None,
+    *,
+    available: list[str] | None = None,
+    host: str | None = None,
+    settings_path: Path | None = None,
+) -> str:
+    """Pick the Ollama model Horizon should call.
+
+    Preference order:
+    1. Explicit request (CLI flag / UI selection)
+    2. Saved choice in ~/.horizon/settings.json, if still installed
+    3. horizon-coder, if installed
+    4. A coder model, then any installed model
+    5. horizon-coder as a last-resort name
+    """
+    names = available
+    if names is None:
+        try:
+            names = list_ollama_models(host)
+        except RuntimeError:
+            names = []
+    names = sort_ollama_models(names)
+
+    explicit = (requested or "").strip()
+    if explicit:
+        return match_installed_model(explicit, names) or explicit
+
+    saved = saved_local_model(settings_path)
+    if saved:
+        matched = match_installed_model(saved, names)
+        if matched:
+            return matched
+        if not names:
+            return saved
+
+    horizon = match_installed_model(HORIZON_MODEL_NAME, names)
+    if horizon:
+        return horizon
+
+    for name in names:
+        if "coder" in name.lower():
+            return name
+    if names:
+        return names[0]
+    return HORIZON_MODEL_NAME
+
+
+def ollama_models_status(host: str | None = None) -> dict:
+    """Snapshot of reachable Ollama models plus the current Horizon selection."""
+    base = host or ollama_host()
+    try:
+        models = sort_ollama_models(list_ollama_models(base))
+    except RuntimeError as exc:
+        selected = saved_local_model() or HORIZON_MODEL_NAME
+        return {
+            "ok": False,
+            "host": base,
+            "models": [],
+            "selected": selected,
+            "error": str(exc),
+        }
+    selected = resolve_local_model(available=models, host=base)
+    return {
+        "ok": True,
+        "host": base,
+        "models": models,
+        "selected": selected,
+        "error": None,
+    }
+
+
 def render_modelfile(profile: HardwareProfile) -> str:
     """Render an Ollama Modelfile for the tuned coding model."""
     return f"""FROM {profile.base_model}
@@ -351,28 +509,27 @@ def resolve_base_model(
 ) -> str:
     """Pick an installed base model, falling back across preferred coder tags."""
     names = available if available is not None else list_ollama_models(host)
+    matched = match_installed_model(requested, names)
+    if matched:
+        return matched
     name_set = set(names)
-    if requested in name_set:
-        return requested
-    # Tag-insensitive match (qwen2.5-coder:latest vs qwen2.5-coder)
-    for name in names:
-        if name == requested or name.startswith(f"{requested}:"):
-            return name
     for candidate in PREFERRED_BASE_MODELS:
+        matched = match_installed_model(candidate, names)
+        if matched:
+            return matched
         if candidate in name_set:
             return candidate
         for name in names:
             if name.startswith("qwen2.5-coder"):
                 return name
+    for name in sort_ollama_models(names):
+        if "coder" in name.lower():
+            return name
     if names:
-        raise RuntimeError(
-            f"Base model {requested!r} is not installed. "
-            f"Available: {', '.join(names)}. "
-            f"Pull one with: docker exec ollama ollama pull {requested}"
-        )
+        return sort_ollama_models(names)[0]
     raise RuntimeError(
         f"No Ollama models installed. Pull a base model first, e.g. "
-        f"docker exec ollama ollama pull {requested}"
+        f"{pull_model_hint(requested)}"
     )
 
 
@@ -452,4 +609,5 @@ def create_ollama_model(profile: HardwareProfile, *, dry_run: bool = False) -> s
             ) from cli_exc
 
     save_profile(profile)
+    save_local_model(profile.model_name)
     return modelfile

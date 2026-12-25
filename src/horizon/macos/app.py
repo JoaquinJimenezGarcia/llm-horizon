@@ -34,6 +34,7 @@ from AppKit import (
     NSMenuItem,
     NSObject,
     NSPanel,
+    NSPopUpButton,
     NSScrollView,
     NSStatusBar,
     NSTerminateNow,
@@ -53,6 +54,7 @@ from PyObjCTools import AppHelper
 from WebKit import WKWebView, WKWebViewConfiguration
 
 from horizon.gui.server import create_app
+from horizon.hardware import ollama_models_status, save_local_model
 from horizon.quick_ask import quick_ask
 
 # Keep strong refs so Cocoa/PyObjC does not collect status item / menus / panels.
@@ -298,7 +300,7 @@ class QuickAskPanelController(NSObject):
         return self
 
     def _build_panel(self) -> None:
-        width, height = 380.0, 320.0
+        width, height = 420.0, 360.0
         style = (
             NSWindowStyleMaskTitled
             | NSWindowStyleMaskClosable
@@ -317,7 +319,7 @@ class QuickAskPanelController(NSObject):
 
         content = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, width, height))
 
-        label = NSTextField.alloc().initWithFrame_(NSMakeRect(14, height - 36, 240, 18))
+        label = NSTextField.alloc().initWithFrame_(NSMakeRect(14, height - 36, 280, 18))
         label.setStringValue_("Ask anything (reply only · no file edits)")
         label.setBezeled_(False)
         label.setDrawsBackground_(False)
@@ -326,8 +328,17 @@ class QuickAskPanelController(NSObject):
         label.setFont_(NSFont.systemFontOfSize_(12.0))
         content.addSubview_(label)
 
+        self.modelPopup = NSPopUpButton.alloc().initWithFrame_pullsDown_(
+            NSMakeRect(14, height - 68, width - 28, 26),
+            False,
+        )
+        self.modelPopup.addItemWithTitle_("Loading models…")
+        self.modelPopup.setTarget_(self)
+        self.modelPopup.setAction_("modelChanged:")
+        content.addSubview_(self.modelPopup)
+
         self.input = NSTextField.alloc().initWithFrame_(
-            NSMakeRect(14, height - 68, width - 100, 26)
+            NSMakeRect(14, height - 102, width - 100, 26)
         )
         self.input.setPlaceholderString_("Type a quick question…")
         # Return key submits.
@@ -336,7 +347,7 @@ class QuickAskPanelController(NSObject):
         content.addSubview_(self.input)
 
         send = NSButton.alloc().initWithFrame_(
-            NSMakeRect(width - 78, height - 70, 64, 28)
+            NSMakeRect(width - 78, height - 104, 64, 28)
         )
         send.setTitle_("Ask")
         send.setBezelStyle_(1)
@@ -346,7 +357,7 @@ class QuickAskPanelController(NSObject):
         content.addSubview_(send)
 
         scroll = NSScrollView.alloc().initWithFrame_(
-            NSMakeRect(14, 42, width - 28, height - 124)
+            NSMakeRect(14, 42, width - 28, height - 158)
         )
         scroll.setHasVerticalScroller_(True)
         scroll.setBorderType_(1)
@@ -406,6 +417,7 @@ class QuickAskPanelController(NSObject):
             self.panel.setFrameOrigin_((max(12, x), max(40, y)))
         self.panel.makeKeyAndOrderFront_(None)
         NSApp.activateIgnoringOtherApps_(True)
+        self.reloadModels()
         self.input.becomeFirstResponder()
 
     def hide(self) -> None:
@@ -421,6 +433,37 @@ class QuickAskPanelController(NSObject):
         self.reply.setString_(text)
         self.reply.scrollRangeToVisible_((0, 0))
 
+    def selectedModel(self) -> str:
+        title = str(self.modelPopup.titleOfSelectedItem() or "").strip()
+        if not title or title in {"Loading models…", "No Ollama models found", "Ollama unreachable"}:
+            return ""
+        return title
+
+    def reloadModels(self) -> None:
+        def worker() -> None:
+            status = ollama_models_status()
+            AppHelper.callAfter(self._applyModels_, status)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _applyModels_(self, status) -> None:  # noqa: N802
+        models = list(status.get("models") or [])
+        selected = str(status.get("selected") or "")
+        self.modelPopup.removeAllItems()
+        if not models:
+            label = "Ollama unreachable" if not status.get("ok") else "No Ollama models found"
+            self.modelPopup.addItemWithTitle_(label)
+            return
+        for name in models:
+            self.modelPopup.addItemWithTitle_(str(name))
+        if selected:
+            self.modelPopup.selectItemWithTitle_(selected)
+
+    def modelChanged_(self, _sender) -> None:  # noqa: N802
+        model = self.selectedModel()
+        if model:
+            save_local_model(model)
+
     def send_(self, _sender) -> None:  # noqa: N802
         if self._busy:
             return
@@ -428,17 +471,21 @@ class QuickAskPanelController(NSObject):
         if not question:
             self.setReplyText_("Type a question first.")
             return
+        model = self.selectedModel()
+        if model:
+            save_local_model(model)
         self._busy = True
         self.setReplyText_("Thinking…")
         self.input.setEnabled_(False)
+        self.modelPopup.setEnabled_(False)
 
         def worker() -> None:
-            result = quick_ask(question)
+            result = quick_ask(question, local_model=model or None)
             if result.success:
                 header = f"[{result.provider}"
                 if result.escalated:
                     header += " · cloud"
-                header += "]\n\n"
+                header += f" · {model or 'local'}]\n\n"
                 text = header + result.answer
             else:
                 text = f"Error ({result.provider}): {result.answer}"
@@ -449,6 +496,7 @@ class QuickAskPanelController(NSObject):
     def _finishWithText_(self, text: str) -> None:  # noqa: N802
         self.setReplyText_(text)
         self.input.setEnabled_(True)
+        self.modelPopup.setEnabled_(True)
         self._busy = False
 
 

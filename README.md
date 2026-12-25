@@ -52,7 +52,7 @@ export OLLAMA_HOST_URL=http://127.0.0.1:11434
 uv run horizon setup   # uses the HTTP API — no local `ollama` CLI required
 ```
 
-`horizon setup` will reuse an installed coder model such as `qwen2.5-coder:14b` when `qwen2.5-coder:latest` is missing.
+`horizon setup` will reuse an installed model when `qwen2.5-coder:latest` is missing: first another `qwen2.5-coder` tag, then any coder model, then any model already pulled on that Ollama instance. Pass `--base-model` to choose a specific installed model.
 
 Note: Docker Desktop on Mac does not expose Metal to the Linux container, so inference inside Docker is typically CPU-bound. For Metal acceleration, install the native macOS Ollama app instead.
 
@@ -77,6 +77,24 @@ $env:OPENAI_API_KEY = "sk-..."
 $env:OPENAI_MODEL = "gpt-4.1"
 ```
 
+## Choose a local model
+
+Horizon talks to the Ollama HTTP API at `http://127.0.0.1:11434` (native app or Docker). It lists whatever models that instance has pulled and uses the one you pick.
+
+```bash
+# List models on the running Ollama instance
+uv run horizon models
+
+# Save a default for later run / ask / GUI / Quick Ask
+uv run horizon models --use huihui_ai/qwen3-abliterated:14b
+
+# Or pick a model for a single command
+uv run horizon ask "What is a context window?" --local-model huihui_ai/qwen3-abliterated:latest
+uv run horizon run "add retry with backoff" --project /path/to/app --local-model horizon-coder
+```
+
+The GUI control panel and the macOS Quick Ask panel both show a **Local Ollama model** menu filled from `/api/tags`. The last choice is stored in `~/.horizon/settings.json`. If nothing is saved, Horizon prefers `horizon-coder`, then a coder model, then the first installed model.
+
 ## Usage
 
 ### Terminal
@@ -88,6 +106,7 @@ uv run horizon run "add retry with backoff" --project /path/to/app
 Useful flags:
 
 - `--mode auto|agent|ask` — `agent` edits code and requires tests; `ask` is docs/read-only (no edits, no tests); `auto` detects from the prompt (e.g. “how to run” → ask)
+- `--local-model NAME` — Ollama model for the local phase (defaults to the saved choice, then an installed model)
 - `--test "pytest -q"` — override auto-detected test command
 - `--max-local 3` — local edit-and-test rounds before escalation
 - `--local-only` — never call OpenAI
@@ -110,6 +129,7 @@ Reply-only Q&A against the local `horizon-coder` model. No project root, no file
 ```bash
 uv run horizon ask "What is a context window?"
 uv run horizon ask "Explain binary search" --local-only
+uv run horizon ask "Summarize this error" --local-model qwen2.5-coder:latest
 ```
 
 If the local model is unreachable and `OPENAI_API_KEY` is set, quick ask falls back to OpenAI (same idea as the coding agent). Use `--local-only` to disable that.
